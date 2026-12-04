@@ -25,7 +25,19 @@ def _fake_host() -> MagicMock:
     host.set_status_led = AsyncMock()
     host.ir_enabled.return_value = True
     host.set_ir_lights = AsyncMock()
+    host.model = "RLC-810A"
+    host.hardware_version = "IPC_523128M8MP"
+    host.sw_version = "v3.1.0.2368_23062310"
+    host.num_channels = 1
     return host
+
+
+METADATA = {
+    "model": "RLC-810A",
+    "hardware_version": "IPC_523128M8MP",
+    "firmware_version": "v3.1.0.2368_23062310",
+    "channel_count": 1,
+}
 
 
 def test_resource_id_uses_host_and_port() -> None:
@@ -143,6 +155,75 @@ async def test_connect_logs_out_on_get_states_error(mock_host_cls: MagicMock) ->
     host.get_host_data.assert_awaited_once()
     host.get_states.assert_awaited_once()
     host.logout.assert_awaited_once()
+
+
+@patch("pulumi_reolink.provider.Host")
+def test_create_populates_device_metadata(mock_host_cls: MagicMock) -> None:
+    mock_host_cls.return_value = _fake_host()
+
+    result = _ReolinkDeviceProvider().create({**BASE_PROPS, "settings": {}})
+
+    assert result.outs is not None
+    assert {key: result.outs[key] for key in METADATA} == METADATA
+
+
+@patch("pulumi_reolink.provider.Host")
+def test_read_populates_device_metadata(mock_host_cls: MagicMock) -> None:
+    mock_host_cls.return_value = _fake_host()
+
+    result = _ReolinkDeviceProvider().read("10.0.0.5:default", {**BASE_PROPS, "settings": {}})
+
+    assert result.outs is not None
+    assert {key: result.outs[key] for key in METADATA} == METADATA
+
+
+@patch("pulumi_reolink.provider.Host")
+def test_update_populates_device_metadata(mock_host_cls: MagicMock) -> None:
+    mock_host_cls.return_value = _fake_host()
+    props = {**BASE_PROPS, "settings": {}}
+
+    result = _ReolinkDeviceProvider().update("10.0.0.5:default", props, props)
+
+    assert result.outs is not None
+    assert {key: result.outs[key] for key in METADATA} == METADATA
+
+
+@patch("pulumi_reolink.provider.Host")
+def test_metadata_reports_missing_fields_as_none(mock_host_cls: MagicMock) -> None:
+    host = _fake_host()
+    host.model = "Unknown"
+    host.hardware_version = "Unknown"
+    host.sw_version = "Unknown"
+    host.num_channels = 0
+    mock_host_cls.return_value = host
+
+    result = _ReolinkDeviceProvider().create({**BASE_PROPS, "settings": {}})
+
+    assert result.outs is not None
+    assert result.outs["model"] is None
+    assert result.outs["hardware_version"] is None
+    assert result.outs["firmware_version"] is None
+    assert result.outs["channel_count"] == 0
+
+
+def test_diff_ignores_device_metadata() -> None:
+    props = {**BASE_PROPS, "settings": {}}
+    result = _ReolinkDeviceProvider().diff("id", {**props, **METADATA}, {**props, "model": None})
+    assert result.changes is False
+
+
+@pulumi.runtime.test
+def test_reolink_device_exposes_metadata_outputs() -> pulumi.Output[Any]:
+    my_mocks = _RecordingMocks()
+    pulumi.runtime.set_mocks(my_mocks)
+    device = ReolinkDevice("cam", host="10.0.0.5", username="admin", password="secret")
+
+    def check(args: list[Any]) -> None:
+        assert args == [None, None, None, None]
+
+    return pulumi.Output.all(
+        device.model, device.hardware_version, device.firmware_version, device.channel_count
+    ).apply(check)
 
 
 def test_delete_is_a_noop() -> None:

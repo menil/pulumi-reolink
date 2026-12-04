@@ -8,6 +8,7 @@ from typing import Any
 import pulumi
 from pulumi import dynamic
 from reolink_aio.api import Host
+from reolink_aio.const import UNKNOWN
 from reolink_aio.exceptions import ReolinkError
 
 Getter = Callable[[Host, int], Any]
@@ -605,6 +606,25 @@ def _read_settings(client: Host, keys: list[str]) -> dict[str, Any]:
     return {key: read_setting(client, CHANNEL, key) for key in keys}
 
 
+def _read_metadata(client: Host) -> dict[str, Any]:
+    """Read the read-only device metadata exposed as outputs on ReolinkDevice.
+
+    reolink-aio reports a field the camera never supplied as the string
+    "Unknown"; that's mapped to None so it reads as absent rather than as a
+    real model/version.
+    """
+
+    def known(value: str) -> str | None:
+        return None if value == UNKNOWN else value
+
+    return {
+        "model": known(client.model),
+        "hardware_version": known(client.hardware_version),
+        "firmware_version": known(client.sw_version),
+        "channel_count": client.num_channels,
+    }
+
+
 async def _apply_settings(client: Host, settings: dict[str, Any]) -> None:
     for key, value in settings.items():
         await apply_setting(client, CHANNEL, key, value)
@@ -625,12 +645,14 @@ class _ReolinkDeviceProvider(dynamic.ResourceProvider):
                 await _apply_settings(client, settings)
                 if settings:
                     await client.get_states()
-                return _read_settings(client, list(settings))
+                return {
+                    "settings": _read_settings(client, list(settings)),
+                    **_read_metadata(client),
+                }
             finally:
                 await client.logout()
 
-        current = asyncio.run(run())
-        outs = {**props, "settings": current}
+        outs = {**props, **asyncio.run(run())}
         return dynamic.CreateResult(id_=_resource_id(props), outs=outs)
 
     def diff(self, _id: str, olds: dict[str, Any], news: dict[str, Any]) -> dynamic.DiffResult:
@@ -658,12 +680,14 @@ class _ReolinkDeviceProvider(dynamic.ResourceProvider):
                 await _apply_settings(client, changed_settings)
                 if changed_settings:
                     await client.get_states()
-                return _read_settings(client, list(new_settings))
+                return {
+                    "settings": _read_settings(client, list(new_settings)),
+                    **_read_metadata(client),
+                }
             finally:
                 await client.logout()
 
-        current = asyncio.run(run())
-        return dynamic.UpdateResult(outs={**news, "settings": current})
+        return dynamic.UpdateResult(outs={**news, **asyncio.run(run())})
 
     def read(self, id_: str, props: dict[str, Any]) -> dynamic.ReadResult:
         async def run() -> dict[str, Any]:
@@ -671,12 +695,14 @@ class _ReolinkDeviceProvider(dynamic.ResourceProvider):
                 props["host"], props.get("port"), props["username"], props["password"]
             )
             try:
-                return _read_settings(client, list(props.get("settings") or {}))
+                return {
+                    "settings": _read_settings(client, list(props.get("settings") or {})),
+                    **_read_metadata(client),
+                }
             finally:
                 await client.logout()
 
-        current = asyncio.run(run())
-        return dynamic.ReadResult(id_=id_, outs={**props, "settings": current})
+        return dynamic.ReadResult(id_=id_, outs={**props, **asyncio.run(run())})
 
     def delete(self, _id: str, _props: dict[str, Any]) -> None:
         # Removing the resource from IaC must never mutate the physical
@@ -693,6 +719,10 @@ class ReolinkDevice(dynamic.Resource):
     `pulumi refresh`) re-queries the camera to support drift detection.
     Removing the resource from your Pulumi program never mutates the
     physical camera -- `delete` is a no-op.
+
+    Read-only outputs `model`, `hardware_version`, `firmware_version` and
+    `channel_count` report the camera's metadata (None when the camera
+    didn't supply it) and are refreshed on create, update and read.
 
     Args:
         name: The Pulumi resource name.
@@ -711,6 +741,10 @@ class ReolinkDevice(dynamic.Resource):
     username: pulumi.Output[str]
     password: pulumi.Output[str]
     settings: pulumi.Output[dict[str, Any]]
+    model: pulumi.Output[str | None]
+    hardware_version: pulumi.Output[str | None]
+    firmware_version: pulumi.Output[str | None]
+    channel_count: pulumi.Output[int | None]
 
     def __init__(
         self,
@@ -728,6 +762,12 @@ class ReolinkDevice(dynamic.Resource):
             "username": username,
             "password": password,
             "settings": settings if settings is not None else {},
+            # Read-only outputs, filled in by the provider from the camera;
+            # declared as None so Pulumi exposes them as attributes.
+            "model": None,
+            "hardware_version": None,
+            "firmware_version": None,
+            "channel_count": None,
         }
         secret_opts = pulumi.ResourceOptions(additional_secret_outputs=["password"])
         super().__init__(
