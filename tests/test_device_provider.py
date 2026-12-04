@@ -179,6 +179,60 @@ def test_diff_reports_no_changes_for_identical_props() -> None:
     assert result.changes is False
 
 
+def test_diff_flags_channel_change_as_replace() -> None:
+    provider = _ReolinkDeviceProvider()
+    result = provider.diff(
+        "id",
+        {**BASE_PROPS, "channel": 0, "settings": {}},
+        {**BASE_PROPS, "channel": 1, "settings": {}},
+    )
+    assert result.changes is True
+    assert result.replaces == ["channel"]
+
+
+def test_diff_treats_unset_channel_as_channel_zero() -> None:
+    provider = _ReolinkDeviceProvider()
+    result = provider.diff(
+        "id",
+        {**BASE_PROPS, "settings": {}},
+        {**BASE_PROPS, "channel": 0, "settings": {}},
+    )
+    assert result.changes is False
+    assert result.replaces == []
+
+
+@patch("pulumi_reolink.provider.Host")
+def test_create_applies_and_reads_settings_on_given_channel(mock_host_cls: MagicMock) -> None:
+    host = _fake_host()
+    mock_host_cls.return_value = host
+
+    provider = _ReolinkDeviceProvider()
+    provider.create({**BASE_PROPS, "channel": 2, "settings": {"status_led": False}})
+
+    host.set_status_led.assert_awaited_once_with(2, False)
+    host.status_led_enabled.assert_called_once_with(2)
+
+
+@patch("pulumi_reolink.provider.Host")
+def test_update_and_read_use_given_channel(mock_host_cls: MagicMock) -> None:
+    host = _fake_host()
+    mock_host_cls.return_value = host
+
+    provider = _ReolinkDeviceProvider()
+    props = {**BASE_PROPS, "channel": 3}
+    provider.update(
+        "id",
+        {**props, "settings": {"ir_lights": False}},
+        {**props, "settings": {"ir_lights": True}},
+    )
+    host.set_ir_lights.assert_awaited_once_with(3, True)
+    host.ir_enabled.assert_called_with(3)
+
+    host.status_led_enabled.reset_mock()
+    provider.read("id", {**props, "settings": {"status_led": True}})
+    host.status_led_enabled.assert_called_once_with(3)
+
+
 class _RecordingMocks(mocks.Mocks):
     def __init__(self) -> None:
         self.seen_inputs: dict[str, Any] = {}

@@ -575,9 +575,8 @@ async def apply_setting(host: Host, channel: int, key: str, value: Any) -> None:
         ) from exc
 
 
-# The provider connects to a single camera per resource; multi-channel NVRs
-# are out of scope for the initial implementation, so we always target the
-# NVR's own channel 0 (which is the camera itself for standalone devices).
+# The channel a resource targets when none is given: the NVR's own channel 0,
+# which is the camera itself for standalone devices.
 CHANNEL = 0
 
 
@@ -601,13 +600,18 @@ async def _connect(host: str, port: int | None, username: str, password: str) ->
     return client
 
 
-def _read_settings(client: Host, keys: list[str]) -> dict[str, Any]:
-    return {key: read_setting(client, CHANNEL, key) for key in keys}
+def _channel(props: dict[str, Any]) -> int:
+    channel = props.get("channel")
+    return CHANNEL if channel is None else int(channel)
 
 
-async def _apply_settings(client: Host, settings: dict[str, Any]) -> None:
+def _read_settings(client: Host, channel: int, keys: list[str]) -> dict[str, Any]:
+    return {key: read_setting(client, channel, key) for key in keys}
+
+
+async def _apply_settings(client: Host, channel: int, settings: dict[str, Any]) -> None:
     for key, value in settings.items():
-        await apply_setting(client, CHANNEL, key, value)
+        await apply_setting(client, channel, key, value)
 
 
 def _resource_id(props: dict[str, Any]) -> str:
@@ -622,10 +626,11 @@ class _ReolinkDeviceProvider(dynamic.ResourceProvider):
             )
             try:
                 settings = props.get("settings") or {}
-                await _apply_settings(client, settings)
+                channel = _channel(props)
+                await _apply_settings(client, channel, settings)
                 if settings:
                     await client.get_states()
-                return _read_settings(client, list(settings))
+                return _read_settings(client, channel, list(settings))
             finally:
                 await client.logout()
 
@@ -635,6 +640,8 @@ class _ReolinkDeviceProvider(dynamic.ResourceProvider):
 
     def diff(self, _id: str, olds: dict[str, Any], news: dict[str, Any]) -> dynamic.DiffResult:
         replaces = [key for key in ("host", "port", "username") if olds.get(key) != news.get(key)]
+        if _channel(olds) != _channel(news):
+            replaces.append("channel")
         changed = (
             bool(replaces)
             or olds.get("password") != news.get("password")
@@ -655,10 +662,11 @@ class _ReolinkDeviceProvider(dynamic.ResourceProvider):
                     for key, value in new_settings.items()
                     if old_settings.get(key) != value
                 }
-                await _apply_settings(client, changed_settings)
+                channel = _channel(news)
+                await _apply_settings(client, channel, changed_settings)
                 if changed_settings:
                     await client.get_states()
-                return _read_settings(client, list(new_settings))
+                return _read_settings(client, channel, list(new_settings))
             finally:
                 await client.logout()
 
@@ -671,7 +679,7 @@ class _ReolinkDeviceProvider(dynamic.ResourceProvider):
                 props["host"], props.get("port"), props["username"], props["password"]
             )
             try:
-                return _read_settings(client, list(props.get("settings") or {}))
+                return _read_settings(client, _channel(props), list(props.get("settings") or {}))
             finally:
                 await client.logout()
 
@@ -703,6 +711,8 @@ class ReolinkDevice(dynamic.Resource):
             in stack state.
         settings: Desired setting values, keyed by stable alias name.
         port: The HTTP/HTTPS port, if not the camera's default.
+        channel: The channel to manage settings on (default 0); changing it
+            replaces the resource. Device-level settings ignore it.
         opts: Standard Pulumi `ResourceOptions`.
     """
 
@@ -710,6 +720,7 @@ class ReolinkDevice(dynamic.Resource):
     port: pulumi.Output[int | None]
     username: pulumi.Output[str]
     password: pulumi.Output[str]
+    channel: pulumi.Output[int | None]
     settings: pulumi.Output[dict[str, Any]]
 
     def __init__(
@@ -720,6 +731,7 @@ class ReolinkDevice(dynamic.Resource):
         password: pulumi.Input[str],
         settings: pulumi.Input[dict[str, Any]] | None = None,
         port: pulumi.Input[int] | None = None,
+        channel: pulumi.Input[int] | None = None,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         props: dict[str, Any] = {
@@ -727,6 +739,7 @@ class ReolinkDevice(dynamic.Resource):
             "port": port,
             "username": username,
             "password": password,
+            "channel": channel,
             "settings": settings if settings is not None else {},
         }
         secret_opts = pulumi.ResourceOptions(additional_secret_outputs=["password"])
