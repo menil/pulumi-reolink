@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.2](https://github.com/menil/pulumi-reolink/compare/pulumi-reolink-v0.4.1...pulumi-reolink-v0.4.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* redact token and password query parameters in error messages ([6b07596](https://github.com/menil/pulumi-reolink/commit/6b07596e8e902cbf0147feba912ab588b4d173d7)), closes [#59](https://github.com/menil/pulumi-reolink/issues/59)
+
 ## [0.4.1](https://github.com/menil/pulumi-reolink/compare/pulumi-reolink-v0.4.0...pulumi-reolink-v0.4.1) (2026-11-10)
 
 
