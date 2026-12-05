@@ -5,7 +5,13 @@ import pulumi
 import pytest
 from pulumi.runtime import mocks
 
-from pulumi_reolink.provider import ReolinkDevice, _connect, _ReolinkDeviceProvider, _resource_id
+from pulumi_reolink.provider import (
+    ConnectionFailedError,
+    ReolinkDevice,
+    _connect,
+    _ReolinkDeviceProvider,
+    _resource_id,
+)
 
 BASE_PROPS = {
     "host": "10.0.0.5",
@@ -122,7 +128,7 @@ async def test_connect_logs_out_on_get_host_data_error(mock_host_cls: MagicMock)
     host.get_host_data.side_effect = RuntimeError("network error")
     mock_host_cls.return_value = host
 
-    with pytest.raises(RuntimeError, match="network error"):
+    with pytest.raises(ConnectionFailedError, match="network error"):
         await _connect("10.0.0.5", None, "admin", "secret")
 
     host.login.assert_awaited_once()
@@ -136,7 +142,7 @@ async def test_connect_logs_out_on_get_states_error(mock_host_cls: MagicMock) ->
     host.get_states.side_effect = RuntimeError("states failed")
     mock_host_cls.return_value = host
 
-    with pytest.raises(RuntimeError, match="states failed"):
+    with pytest.raises(ConnectionFailedError, match="states failed"):
         await _connect("10.0.0.5", None, "admin", "secret")
 
     host.login.assert_awaited_once()
