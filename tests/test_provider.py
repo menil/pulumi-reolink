@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from reolink_aio.exceptions import NotSupportedError
 
+from pulumi_reolink import provider
 from pulumi_reolink.provider import (
     CAPABILITY_BY_ALIAS,
     UnsupportedSettingError,
@@ -497,6 +498,30 @@ async def test_apply_setting_redacts_secrets_in_error() -> None:
         await apply_setting(host, 0, "status_led", True)
 
     assert "hunter2" not in str(exc_info.value)
+
+
+async def test_connect_redacts_secrets_in_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = MagicMock()
+    host.login = AsyncMock(side_effect=RuntimeError("failed: http://cam/?password=hunter2"))
+    host.logout = AsyncMock()
+    monkeypatch.setattr(provider, "Host", MagicMock(return_value=host))
+
+    with pytest.raises(Exception) as exc_info:
+        await provider._connect("cam", None, "admin", "hunter2")
+
+    assert "hunter2" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None
+
+
+async def test_refresh_states_redacts_secrets_in_error() -> None:
+    host = MagicMock()
+    host.get_states = AsyncMock(side_effect=RuntimeError("failed: http://cam/?token=abc123"))
+
+    with pytest.raises(Exception) as exc_info:
+        await provider._refresh_states(host)
+
+    assert "abc123" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None
 
 
 @pytest.mark.parametrize(

@@ -595,9 +595,31 @@ async def apply_setting(host: Host, channel: int, key: str, value: Any) -> None:
 CHANNEL = 0
 
 
+class ConnectionFailedError(Exception):
+    """Raised when talking to the camera fails, with secrets redacted from the message."""
+
+
+def _connection_failed(exc: Exception) -> ConnectionFailedError:
+    return ConnectionFailedError(
+        f"Could not communicate with the camera: {type(exc).__name__}: {redact_secrets(str(exc))}"
+    )
+
+
+async def _refresh_states(client: Host) -> None:
+    try:
+        await client.get_states()
+    except Exception as exc:
+        # `from None` so the original, unredacted message isn't chained into
+        # the traceback.
+        raise _connection_failed(exc) from None
+
+
 async def _connect(host: str, port: int | None, username: str, password: str) -> Host:
     client = Host(host, username, password, port=port)
-    await client.login()
+    try:
+        await client.login()
+    except Exception as exc:
+        raise _connection_failed(exc) from None
     try:
         # Discovers the camera's channels and capabilities. Without this,
         # get_states() has no channels to iterate and every setting getter
@@ -609,9 +631,9 @@ async def _connect(host: str, port: int | None, username: str, password: str) ->
         # validate channel presence in cached state dicts and raise NotSupportedError
         # if get_states() has not been called prior to applying settings.
         await client.get_states()
-    except Exception:
+    except Exception as exc:
         await client.logout()
-        raise
+        raise _connection_failed(exc) from None
     return client
 
 
@@ -638,7 +660,7 @@ class _ReolinkDeviceProvider(dynamic.ResourceProvider):
                 settings = props.get("settings") or {}
                 await _apply_settings(client, settings)
                 if settings:
-                    await client.get_states()
+                    await _refresh_states(client)
                 return _read_settings(client, list(settings))
             finally:
                 await client.logout()
@@ -671,7 +693,7 @@ class _ReolinkDeviceProvider(dynamic.ResourceProvider):
                 }
                 await _apply_settings(client, changed_settings)
                 if changed_settings:
-                    await client.get_states()
+                    await _refresh_states(client)
                 return _read_settings(client, list(new_settings))
             finally:
                 await client.logout()
