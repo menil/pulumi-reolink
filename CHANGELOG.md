@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.3](https://github.com/menil/pulumi-reolink/compare/pulumi-reolink-v0.4.2...pulumi-reolink-v0.4.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* redact secrets from connection and state-refresh errors ([b6198b9](https://github.com/menil/pulumi-reolink/commit/b6198b93baad4341fd2706f74bbc93e6322ba7d0)), closes [#71](https://github.com/menil/pulumi-reolink/issues/71)
+
 ## [0.4.2](https://github.com/menil/pulumi-reolink/compare/pulumi-reolink-v0.4.1...pulumi-reolink-v0.4.2) (2026-12-05)
 
 
